@@ -44,16 +44,16 @@ version). Homebrew cannot supply a server that old — `homebrew-core` has no
 supported 2.6–4.2 range. `test/README.md` has the tarball recipe; the
 x86_64 build runs under Rosetta.
 
-### Registration fails when an optional profile field is omitted
+### Optional profile fields must be absent, never `undefined`
 
-Found by the integration layer, **not yet fixed**. `registerUser` copies its
-allowlist unconditionally (`models/user.js:118-121`):
+Found by the integration layer, **fixed**. `registerUser` used to copy its
+allowlist unconditionally (`models/user.js`):
 
 ```js
 cpProps.forEach((prop)=>{ newUser[prop]=user[prop] })   // undefined for omitted keys
 ```
 
-An omitted `affiliation`/`organisms`/`interests` therefore lands as
+An omitted `affiliation`/`organisms`/`interests` therefore landed as
 `undefined`. Plain JS hides this — AJV skips `undefined` and a JSON clone
 drops the key — but **BSON serializes it to `null`**, and the schema's
 `type: 'string'` rejects null on the *next* write:
@@ -62,23 +62,34 @@ drops the key — but **BSON serializes it to `null`**, and the schema's
 data.affiliation should be string, data.organisms should be string, data.interests should be string
 ```
 
-Failure is delayed, and the damage differs by path:
+Failure was delayed, and the damage differed by path:
 
-- **with a password** — `setPassword`'s error handler deletes the account
-  (`models/user.js:165`); the caller gets an error and no account
-- **without a password** (the invite flow) — the account is **left behind**
-  and can never be written to again: no password reset, no email
+- **with a password** — `setPassword`'s error handler deleted the account
+  (`models/user.js`); the caller got an error and no account
+- **without a password** (the invite flow) — the account was **left behind**
+  and could never be written to again: no password reset, no email
   verification, no profile edit
 
-Reachable only from a client that omits the keys entirely. An HTML form always
-sends `""`, which passes — which is why this has gone unnoticed. A JSON API
-caller posting just the documented required fields hits it. The fix is to skip
-`undefined` in that loop. `test/integration/store.test.js` pins the current
-behavior, so fixing it fails that test on purpose.
+The loop now skips `undefined`:
+
+```js
+cpProps.forEach((prop)=>{
+  if (user[prop] !== undefined) {
+    newUser[prop]=user[prop]
+  }
+})
+```
+
+`test/integration/store.test.js` is the regression guard: it registers with
+the optional keys omitted, asserts the stored document has no such keys (not
+`null`), and proves a following `setPassword` succeeds. Only the integration
+layer can see this — memstore's JSON clone drops `undefined`, so the unit
+layer is blind to it by construction.
 
 This is also the general warning: **`undefined` is not `absent` once mongo is
 involved.** Any future optional field with a `type` in the schema inherits the
-same trap.
+same trap. Omission is handled by not copying the key (or by `delete`), never
+by leaving `undefined`.
 
 **Lint is not a gate.** `eslint .` reports ~850 errors, essentially all
 pre-existing style debt (`semi`, `quotes`, `space-before-function-paren`).

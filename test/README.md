@@ -78,26 +78,26 @@ testing the driver's integer handling rather than p3_user.
 | `unit/rql-injection.test.js` | `utils.isValidCode()` rejects `re:.*` and friends before any interpolation |
 | `unit/register.test.js` | registration: the allowlist, duplicate handling, bcrypt storage, legacy SHA1 migration |
 | `unit/registration-site.test.js` | the `registration_site` field: URL normalization, origin→slug resolution, the derive-never-copy rule, and that nconf cannot hold a URL-keyed map |
-| `integration/store.test.js` | the `overwrite:false` refusal, `_id` stripping, real mongo RQL semantics, and BSON's `undefined`→`null` coercion — plus the registration defect that coercion causes |
+| `integration/store.test.js` | the `overwrite:false` refusal, `_id` stripping, real mongo RQL semantics, and BSON's `undefined`→`null` coercion — plus the registration regression that coercion caused |
 
 ## What the first real-mongod run found
 
 Running this layer for the first time surfaced two things worth knowing
 before touching `models/user.js`:
 
-**Omitting an optional profile field breaks registration.** `registerUser`
-copies its allowlist unconditionally (`models/user.js:118-121`), so a field
-the caller omits lands as `undefined`. JS hides this — AJV skips `undefined`,
-and a JSON clone drops the key — but BSON serializes it to **null**, and the
-schema's `type: 'string'` then rejects null on the *next* write. Failure is
-delayed and the cleanup differs by path: with a password the account is rolled
-back (`:165`); on the no-password invite path the account is left behind in a
-state that cannot be written to at all — no password reset, no verification,
-no profile edit. Only reachable from a client that omits the keys entirely; an
-HTML form always sends `""`, which passes. The fix is one line in the cpProps
-loop. Pinned as observed behavior in
-`an omitted optional profile field breaks registration`, so fixing it will
-fail that test and prompt an update.
+**Omitting an optional profile field broke registration — now fixed.**
+`registerUser` copied its allowlist unconditionally (`models/user.js`), so a
+field the caller omitted landed as `undefined`. JS hides this — AJV skips
+`undefined`, and a JSON clone drops the key — but BSON serializes it to
+**null**, and the schema's `type: 'string'` then rejected null on the *next*
+write. Failure was delayed and the cleanup differed by path: with a password
+the account was rolled back (`:165`); on the no-password invite path the
+account was left behind in a state that could not be written to at all — no
+password reset, no verification, no profile edit. Only reachable from a
+client that omits the keys entirely; an HTML form always sends `""`, which
+passes. The fix skips `undefined` in the cpProps loop, and the regression
+test `an omitted optional profile field stays absent and writable` asserts
+the stored keys are absent and a following `setPassword` succeeds.
 
 **`encodeURIComponent` and `isValidCode` defend against different things.**
 Encoding alone defeats `re:` — `re%3A.*` survives as a literal string and
