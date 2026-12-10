@@ -234,40 +234,34 @@ test('mongo integration', { skip: unavailable }, async function (t) {
     }
   })
 
-  await t.test('an omitted optional profile field breaks registration', async function () {
+  await t.test('an omitted optional profile field stays absent and writable', async function () {
     /*
-     * A REAL DEFECT, found by running this layer for the first time. Pinned
-     * as observed behavior, deliberately NOT worked around in the fixture --
-     * if someone fixes models/user.js this test fails and tells them to
-     * update it.
+     * Regression test for the defect this file originally pinned as expected
+     * behavior, found by running the integration layer for the first time.
      *
-     * registerUser (models/user.js:118-121) copies its allowlist
-     * unconditionally:
+     * registerUser copied its allowlist unconditionally:
      *
      *     cpProps.forEach((prop) => { newUser[prop] = user[prop] })
      *
-     * An omitted field therefore lands as `undefined`. In plain JS that is
-     * invisible -- AJV skips undefined, and memstore's JSON round trip drops
-     * the key -- which is why the unit layer never caught it. BSON does not
-     * skip it: the driver serializes undefined to NULL, so the document comes
-     * back with affiliation:null, and AJV's `type: 'string'` rejects null on
-     * the NEXT write:
+     * so an omitted field landed as `undefined`. In plain JS that is invisible
+     * -- AJV skips undefined, and memstore's JSON round trip drops the key --
+     * which is why the unit layer never caught it. BSON does not skip it: the
+     * driver serializes undefined to NULL, so the document came back with
+     * affiliation:null, and AJV's `type: 'string'` rejected null on the NEXT
+     * write:
      *
      *     data.affiliation should be string, data.organisms should be string,
      *     data.interests should be string
      *
-     * Failure is delayed and the cleanup differs by path, which is the ugly
-     * part:
-     *   - with a password, setPassword's error handler deletes the account
-     *     (models/user.js:165) -- the user gets an error and NO account
-     *   - without a password (the invite flow), the account is left BEHIND in
-     *     a state that cannot be written to: no password reset, no email
-     *     verification, no profile edit
+     * The damage differed by path: with a password, setPassword's error
+     * handler deleted the account (models/user.js:165) -- an error and no
+     * account; without a password (the invite flow), the account was left
+     * behind in a state that could never be written to again.
      *
-     * Reachable in production only from a client that omits the keys
-     * entirely -- an HTML form always sends them as "" and empty string
-     * passes. A JSON API caller posting just the documented required fields
-     * hits it. The one-line fix is to skip undefined in the cpProps loop.
+     * The fix is `if (user[prop] !== undefined)` in the cpProps loop. Assert
+     * on the *stored document* and on a following write, not just on
+     * registration resolving: registration "succeeding" is what plain JS
+     * already appeared to do.
      */
     var h = await mongo.connect('user')
     var model = new UserModel(h.store, {})
@@ -278,19 +272,56 @@ test('mongo integration', { skip: unavailable }, async function (t) {
       delete payload.organisms
       delete payload.interests
 
-      var failed = false
-      try {
-        await model.registerUser(payload)
-      } catch (err) {
-        failed = true
-        assert.match(String(err.message || err), /should be string/,
-          'fails AJV validation on the null-valued optional fields')
-      }
-      assert.ok(failed, 'registration with omitted optional fields must be seen to fail')
+      await model.registerUser(payload)
 
-      var rows = await h.dbHandle.collection('user').find({}).toArray()
-      assert.strictEqual(rows.length, 0,
-        'the password path rolls the account back (models/user.js:165)')
+      var raw = await h.dbHandle.collection('user').findOne({ id: 'alice' })
+      assert.ok(raw, 'the account exists')
+      var omitted = ['affiliation', 'organisms', 'interests']
+      omitted.forEach(function (prop) {
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(raw, prop), false,
+          prop + ' must be absent, not present-and-null')
+      })
+
+      // The delayed half: a null here would fail AJV on this write, not the
+      // one above.
+      await model.setPassword('alice', 'a-brand-new-password')
+      var after = await h.dbHandle.collection('user').findOne({ id: 'alice' })
+      assert.match(after.password, /^\$2[aby]\$/, 'the subsequent write must succeed')
+    } finally {
+      await h.teardown()
+    }
+  })
+
+  await t.test('an omitted optional field on the invite path leaves a writable account', async function () {
+    /*
+     * The no-password half of the same regression, and the more damaging one:
+     * resetAccount's patch failed on the null-valued fields, but nothing rolls
+     * the account back on this path -- it was left behind unable to ever be
+     * written again (no password reset, no verification, no profile edit).
+     */
+    var h = await mongo.connect('user')
+    var model = new UserModel(h.store, {})
+    model.mail = function () { return true }
+    try {
+      var payload = registration()
+      delete payload.password
+      delete payload.affiliation
+      delete payload.organisms
+      delete payload.interests
+
+      await model.registerUser(payload)
+
+      var raw = await h.dbHandle.collection('user').findOne({ id: 'alice' })
+      assert.ok(raw, 'the account exists')
+      var omitted = ['affiliation', 'organisms', 'interests']
+      omitted.forEach(function (prop) {
+        assert.strictEqual(Object.prototype.hasOwnProperty.call(raw, prop), false,
+          prop + ' must be absent, not present-and-null')
+      })
+
+      await model.setPassword('alice', 'a-brand-new-password')
+      var after = await h.dbHandle.collection('user').findOne({ id: 'alice' })
+      assert.match(after.password, /^\$2[aby]\$/, 'the account must remain writable')
     } finally {
       await h.teardown()
     }
@@ -298,8 +329,8 @@ test('mongo integration', { skip: unavailable }, async function (t) {
 
   await t.test('empty-string optional fields register successfully', async function () {
     // The control for the test above: same payload, "" instead of absent.
-    // This is what a browser form POST sends, and it works -- which is why
-    // the defect above has gone unnoticed.
+    // This is what a browser form POST sends, so it always worked -- which
+    // is why the omitted-key defect went unnoticed.
     var h = await mongo.connect('user')
     var model = new UserModel(h.store, {})
     model.mail = function () { return true }
@@ -316,10 +347,11 @@ test('mongo integration', { skip: unavailable }, async function (t) {
 
   await t.test('BSON stores undefined as null, unlike JSON', async function () {
     /*
-     * The mechanism behind the defect above, isolated so it is obvious why
-     * memstore cannot model it. memstore clones with JSON.parse(stringify),
-     * which DROPS undefined-valued keys; the driver converts them to null and
-     * keeps the key. Every AJV `type` on an optional field depends on this.
+     * The mechanism behind the bug the test above guards against, isolated so
+     * it is obvious why memstore cannot model it. memstore clones with
+     * JSON.parse(stringify), which DROPS undefined-valued keys; the driver
+     * converts them to null and keeps the key. Every AJV `type` on an
+     * optional field depends on this.
      */
     var h = await mongo.connect('user')
     try {
@@ -368,12 +400,12 @@ test('mongo integration', { skip: unavailable }, async function (t) {
   await t.test('an omitted registration_site_url leaves the key absent, not null', async function () {
     /*
      * The one thing about registration_site that only a real mongod can
-     * prove. registration_site_url is in cpProps, so an omitted parameter
-     * is copied as `undefined` -- and BSON turns undefined into NULL, which
-     * the schema's type:'string' then rejects on every subsequent write.
-     * That is the live defect this file already pins for
-     * affiliation/organisms/interests; registerUser deletes the key to stay
-     * out of it.
+     * prove: that an omitted registration_site_url is genuinely absent from
+     * the stored document. registration_site_url is in cpProps, so before the
+     * loop skipped undefined it was copied as `undefined` -- and BSON turns
+     * undefined into NULL, which the schema's type:'string' then rejects on
+     * every subsequent write. registerUser also deletes the key explicitly
+     * when no site was declared.
      *
      * memstore clones through JSON and would drop the key either way, so
      * this test cannot live in the unit layer. Assert on the *stored

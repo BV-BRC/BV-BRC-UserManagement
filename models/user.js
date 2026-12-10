@@ -149,7 +149,15 @@ Model.prototype.registerUser = function (user) {
    */
   const cpProps=["email","first_name","last_name","affiliation","middle_name","organisms","interests","registration_site_url"]
   cpProps.forEach((prop)=>{
-    newUser[prop]=user[prop]
+    /*
+     * Skip undefined. An omitted optional field must be ABSENT from the stored
+     * document, not present-and-undefined: BSON serializes undefined to null,
+     * and the schema's `type: 'string'` then rejects it on the next write.
+     * See CLAUDE.md ("undefined is not absent once mongo is involved").
+     */
+    if (user[prop] !== undefined) {
+      newUser[prop]=user[prop]
+    }
   })
 
   /*
@@ -163,14 +171,12 @@ Model.prototype.registerUser = function (user) {
   if (declaredSiteUrl === undefined || declaredSiteUrl === null || declaredSiteUrl === '') {
     newUser.registration_site = config.get('default_registration_site')
     /*
-     * delete, not leave-as-undefined. The cpProps loop above copies every
-     * listed key unconditionally, so an omitted parameter is sitting there
-     * as `undefined` right now -- and BSON serializes undefined to NULL,
-     * which the schema's type:'string' then rejects on the *next* write to
-     * this record. That is the live registration defect documented in
-     * CLAUDE.md, and it is only invisible in plain JS. Verified against
-     * mongod 3.4.24: with the delete the key is genuinely absent from the
-     * stored document, and subsequent writes succeed.
+     * Belt-and-braces: the cpProps loop above already skips undefined, so an
+     * omitted parameter never lands here. The delete states the invariant --
+     * an undeclared site must leave the key ABSENT, never present-and-null,
+     * because BSON serializes undefined to null and the schema's type:'string'
+     * then rejects it on the *next* write. Verified against mongod 3.4.24:
+     * the stored document has no such key and subsequent writes succeed.
      */
     delete newUser.registration_site_url
   } else {
