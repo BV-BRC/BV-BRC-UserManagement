@@ -9,8 +9,8 @@ var config = require("../config")
 var rateLimit = require('../middleware/rateLimit')
 var utils = require('../utils')
 var log = require('../log')
-// var generateToken = require('../generateToken')
-// var validateToken = require('../validateToken')
+// var generateToken = require('../auth').generateToken
+// var validateToken = require('../auth').validateToken
 // var bcrypt = require('bcrypt')
 
 // Rate limiter for password reset: 3 requests per hour per email

@@ -73,7 +73,7 @@ testing the driver's integer handling rather than p3_user.
 | file | what it pins |
 |---|---|
 | `unit/dactic-contract.test.js` | dactic@0.8.12 behaviors this service depends on: undeclared properties survive `mixinObject` (so the *allowlist*, not the schema, is the persistence gate) and the AJV enum-bricking hazard |
-| `unit/token-realm.test.js` | `source` is auth-bearing, not provenance — an unmapped value silently mints `un=alice@undefined`, a valid-looking token that fails its own realm check |
+| `unit/auth-wiring.test.js` | p3_user's wiring into `bv-brc-auth`: `realm_map`, `signingSubjectURL` and both token durations reach the generator; the realm list reaches the middleware; an invalid realm calls `next()` exactly once. The token format and realm semantics themselves are tested in BV-BRC-Auth |
 | `unit/facet-fields.test.js` | facet whitelists are default-deny, so new fields are immutable for free; third-party reads leak nothing |
 | `unit/rql-injection.test.js` | `utils.isValidCode()` rejects `re:.*` and friends before any interpolation |
 | `unit/register.test.js` | registration: the allowlist, duplicate handling, bcrypt storage, legacy SHA1 migration |
@@ -167,6 +167,6 @@ back-pointer to its `MongoClient`, so teardown closes the shared pool via
 
 **Config is an nconf singleton read at require time.** `helpers/config.js` must
 be required *before* anything pulling in `../../config`. Things read at require
-time (e.g. `generateToken`'s signing key) cannot be changed by
-`build({config: ...})` afterwards — see `unit/token-realm.test.js` for the
-pattern.
+time (e.g. `auth.js`, which loads `signing_PEM` and constructs the token
+generator and middleware) cannot be changed by `build({config: ...})`
+afterwards — see `unit/auth-wiring.test.js` for the pattern.
