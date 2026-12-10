@@ -39,4 +39,4 @@ for id in users:
         continue
 
     print(f"{user['id']}\t{user['email']}\t{user['first_name']}\t{user['last_name']}")
-    print(dumps(user, indent=2))
+    #print(dumps(user, indent=2))
