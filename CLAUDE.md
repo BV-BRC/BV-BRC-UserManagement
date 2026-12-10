@@ -83,9 +83,9 @@ same trap.
 **Lint is not a gate.** `eslint .` reports ~850 errors, essentially all
 pre-existing style debt (`semi`, `quotes`, `space-before-function-paren`).
 Judge a change by whether it adds *new* errors on the files it touches, not by
-the total. One known pre-existing error in `validateToken.js:2` (`no-useless-escape`
-on the user-id regex) is deliberately left alone — editing that regex changes
-token parsing.
+the total. One known pre-existing error, now in `bv-brc-auth`'s
+`validateToken.js:2` (`no-useless-escape` on the user-id regex), is
+deliberately left alone — editing that regex changes token parsing.
 
 Production runs under **pm2**, not `forever` (removed). The singularity
 container starts it with `pm2-runtime`; see `singularity/default_pm2_config.js`.
@@ -125,18 +125,36 @@ an assertion that the *shipped* config resolves the real production origins.
 - **app.js** - Express application entry point, middleware setup, route registration, graceful shutdown with request draining
 - **dataModel.js** - Initializes dactic data models with MongoDB stores and facets (public/user/admin privilege levels)
 - **config.js** - Configuration management via nconf
+- **auth.js** - The single seam between p3_user's config and `bv-brc-auth`: loads the signing key and constructs the token generator and middleware with config values injected
 - **corsOptions.js** - CORS policy: reflected origin, credentials gated on the `cors_origins` allowlist. See "CORS" below before editing.
 
 ### Authentication Flow
 
-1. **Token Generation** (`generateToken.js`) - Creates RSA-SHA1 signed bearer tokens with format: `un=user@realm|tokenid=...|expiry=...|sig=...`
-2. **Token Validation** (`validateToken.js`) - Checks the token's `SigningSubject` against the configured `signingSubjectURL`, then fetches that public key and verifies the signature. **The subject check must happen before the fetch** — see "Token SigningSubject" under Security Considerations.
-3. **Token Middleware** (`middleware/token.js`) - Extracts and validates Authorization header, sets `req.user` and `req.apiPrivilegeFacet`
+The token implementation lives in **`bv-brc-auth`**, not in this repository.
+It is deliberately config-free: it reads no config file and receives every
+value it needs as a parameter. p3_user's `auth.js` is the only place that
+connects the two:
+
+```js
+auth.createTokenGenerator({ signingKey, signingSubjectURL, realmMap, durations })
+auth.createTokenMiddleware({ signingSubjectURL, realms })
+```
+
+1. **Token Generation** (`bv-brc-auth`'s `createTokenGenerator`) - Creates RSA-SHA1 signed bearer tokens with format: `un=user@realm|tokenid=...|expiry=...|sig=...`
+2. **Token Validation** (`bv-brc-auth`'s `validateToken`) - Checks the token's `SigningSubject` against the configured `signingSubjectURL`, then fetches that public key and verifies the signature. **The subject check must happen before the fetch** — see "Token SigningSubject" under Security Considerations.
+3. **Token Middleware** (`bv-brc-auth`'s `createTokenMiddleware`) - Extracts and validates Authorization header, sets `req.user` and `req.apiPrivilegeFacet`
+
+`auth.js` resolves a relative `signing_PEM` against p3_user's root before
+reading it; the library never resolves paths against its own location inside
+`node_modules`. A missing or unreadable key fails at startup, not on the first
+login. Token-logic changes belong in BV-BRC-Auth; p3_user consumes them by
+bumping the dependency.
 
 Token fields are parsed by splitting each `|`-separated pair on its **first**
 `=`, not `split('=')[1]`. `SigningSubject` is a URL and contains `=` whenever it
 carries a query string; the naive split truncates it, which silently breaks both
-the subject match and signature verification.
+the subject match and signature verification. That parsing, like the rest of
+the token format, is implemented and tested in BV-BRC-Auth.
 
 ### Data Model Layer (dactic framework)
 
@@ -172,10 +190,11 @@ from). The client declares it by passing `registration_site_url` —
 clients keep working; frontends sending it are a follow-up PR per repo.
 
 **`source` looks like the field for this and is not — it is auth-bearing.**
-`generateToken.js:40` derives the token realm from `realm_map[user.source]`,
-so writing `maage` there mints `un=alice@undefined` tokens that then fail
-their own realm check in `middleware/token.js:9-11`. The separation is
-deliberate; keep provenance out of anything in the auth path.
+`auth.js` passes `realm_map` to `bv-brc-auth` as its `realmMap`, and the
+generator derives the token realm from `realmMap[user.source]`. Writing `maage`
+there mints `un=alice@undefined` tokens that then fail their own realm check in
+the auth middleware. The separation is deliberate; keep provenance out of
+anything in the auth path.
 
 Three rules the implementation rests on, each with a test:
 
@@ -200,18 +219,19 @@ next write.
 
 ### Outbound User-Agent
 
-**Every outbound HTTP request must send a `User-Agent`.** Use the shared helper in `userAgent.js`:
+**Every outbound HTTP request must send a `User-Agent`.** The shared helper
+now lives in `bv-brc-auth`; use it for any outbound request added here:
 
 ```js
-var withUserAgent = require('./userAgent').withUserAgent
+var withUserAgent = require('bv-brc-auth/userAgent').withUserAgent
 https.get({hostname: h, path: p, headers: withUserAgent({Accept: 'application/json'})}, cb)
 ```
 
-- Produces `bvbrc-user/<version>`; version from `BVBRC_USER_VERSION` env var, else `package.json`.
+- Produces `bvbrc-user/<version>`; version from `BVBRC_USER_VERSION` env var, else `bv-brc-auth`'s own `package.json`.
 - **The `bvbrc-<component>/<version>` shape is allowlisted in the BV-BRC Cloudflare rules.** Keep the prefix.
 - Unlike p3_api's equivalent helper, this one does *not* shell out to `git describe` — this module is consumed as an npm dependency, where that would report the host repo's version.
 
-Why it matters: Cloudflare fronts the BV-BRC hosts and answers clients it doesn't recognize with a 403 challenge page. The `request` library (since removed) sent no UA by default, so `validateToken.js`'s fetch of `/public_key` got HTML instead of JSON, `getSigner` rejected, and **every token was refused** — callers silently fell through to anonymous and just got less data, with no error. This was patched downstream in `p3_api/node_modules/p3-user/` for months, where `npm install` kept wiping it. That patch is now obsolete: p3_api pins this repo as a dependency and the fix is upstream here, so **do not re-apply it** to `node_modules`.
+Why it matters: Cloudflare fronts the BV-BRC hosts and answers clients it doesn't recognize with a 403 challenge page. The `request` library (since removed) sent no UA by default, so `validateToken.js`'s fetch of `/public_key` got HTML instead of JSON, `getSigner` rejected, and **every token was refused** — callers silently fell through to anonymous and just got less data, with no error. This was patched downstream in `p3_api/node_modules/p3-user/` for months, where `npm install` kept wiping it. That patch is now obsolete: the fix lives in `bv-brc-auth`, which p3_api consumes directly, so **do not re-apply it** to `node_modules`.
 
 Note the challenge is currently **path-scoped, not UA-scoped**: measured against production, `/` challenges every UA including none, while `/public_key` is exempt for all of them. The UA is still required — that exemption is a Cloudflare config someone can change — but do not assume the allowlist is what keeps token validation working today.
 
@@ -223,7 +243,7 @@ node -e "require('https').get('https://user.patricbrc.org/public_key', r => cons
 
 `getSigner` also rejects any non-JSON signer response, so a challenge page surfaces as a specific error rather than a generic "invalid token".
 
-`validateToken.js` uses node's built-in `http`/`https`, not the `request` package. `request` is deprecated and unmaintained, and was this module's largest source of npm audit advisories. **Do not add it back.** `dactic` still declares it as a dependency (and so still pulls it into the tree) but never actually requires it — a phantom dependency worth removing if `dactic` is ever forked or updated.
+`bv-brc-auth`'s `validateToken.js` uses node's built-in `http`/`https`, not the `request` package. `request` is deprecated and unmaintained, and was this module's largest source of npm audit advisories. **Do not add it back.** `dactic` still declares it as a dependency (and so still pulls it into the tree) but never actually requires it — a phantom dependency worth removing if `dactic` is ever forked or updated.
 
 ## CORS
 
@@ -400,11 +420,12 @@ P3_USER_CONFIG=/tmp/t.conf node app.js
 ```
 
 **Token round trip.** Point `signingSubjectURL` at a local HTTP server that
-serves `{"pubkey": "<PEM>"}`, then mint with `generateToken.js` and verify with
-`validateToken.js`. This is how the SigningSubject bypass was confirmed. The
-suite covers generation and the realm coupling
-(`test/unit/token-realm.test.js`) but stops short of `validateToken.js`, which
-makes a real HTTP fetch — that half still needs this harness.
+serves `{"pubkey": "<PEM>"}`, then mint with the generator built by `auth.js`
+and verify with `bv-brc-auth`'s `validateToken`. This is how the
+SigningSubject bypass was confirmed. The unit suites now cover the full loop
+against a loopback signer (`test/unit/auth-wiring.test.js` here, and
+`test/unit/validate-token.test.js` in BV-BRC-Auth); the manual harness is still
+the way to check a production-shaped config and the real Cloudflare path.
 
 **Mail.** `models/user.js` `mail()` can be driven against a throwaway SMTP
 server (a `net` server speaking enough of the protocol to reach `DATA`).
@@ -425,7 +446,11 @@ Updated 2026-08-17 (PRs #40, #42): `npm audit` went 58 → 7. All 18 open
 dependabot PRs were superseded and closed.
 
 - **Do not re-add `request`.** It is deprecated and was the source of every
-  remaining advisory. `validateToken.js` uses node's built-in `http`/`https`.
+  remaining advisory. `bv-brc-auth`'s `validateToken.js` uses node's built-in
+  `http`/`https`.
+- **Token logic lives in `bv-brc-auth`.** Do not reintroduce local copies in
+  p3_user to avoid a dependency bump; `auth.js` is the only supported wiring
+  point, and its tests pin the config-to-library seam.
 - The remaining 7 advisories are **`dactic@0.8.12`'s doing**: it declares
   `request` and so pulls it (plus `form-data`, `qs`, `tough-cookie`) into the
   tree, while never actually `require`-ing it — a phantom dependency. 0.8.12 is

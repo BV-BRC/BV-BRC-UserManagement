@@ -33,11 +33,11 @@ var defaults = {
    * still succeeds -- so do not "clean this up" into a map.
    *
    * Deliberately separate from realm_map/default_source. `source` looks like
-   * the field for this and is not -- it is auth-bearing: generateToken.js:40
-   * derives the token realm from realm_map[user.source], so writing 'maage'
-   * there mints un=alice@undefined tokens that fail their own realm check in
-   * middleware/token.js. Provenance must be able to grow without touching
-   * anything in the auth path.
+   * the field for this and is not -- it is auth-bearing: bv-brc-auth derives
+   * the token realm from realmMap[user.source] (wired from realm_map in
+   * auth.js), so writing 'maage' there mints un=alice@undefined tokens that
+   * fail their own realm check in the auth middleware. Provenance must be
+   * able to grow without touching anything in the auth path.
    *
    * Same enumeration as cors_origins above -- keep the two in sync.
    *

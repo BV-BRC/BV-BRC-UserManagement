@@ -7,12 +7,12 @@ From: node:18-alpine
 
 %files
 ./app.js /p3_user/
+./auth.js /p3_user/
 ./bin /p3_user/
 ./buildClient.sh /p3_user/
 ./config.js /p3_user/
 ./dataModel.js /p3_user/
 ./facets /p3_user/
-./generateToken.js /p3_user/
 ./LICENSE.md /p3_user/
 ./middleware /p3_user/
 ./models /p3_user/
@@ -26,7 +26,6 @@ From: node:18-alpine
 ./routes /p3_user/
 ./site.js /p3_user/
 ./utils.js /p3_user/
-./validateToken.js /p3_user/
 ./views /p3_user/
 
 %environment

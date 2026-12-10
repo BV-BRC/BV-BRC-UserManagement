@@ -220,7 +220,7 @@ test('a client cannot set the slug directly', function (t, done) {
 })
 
 test('registration_site does not touch source, so the token realm is unchanged', function (t, done) {
-  // The separation the whole design rests on -- see token-realm.test.js for
+  // The separation the whole design rests on -- see auth-wiring.test.js for
   // what reusing `source` would have done.
   var h = withSiteMap()
   when(h.model.registerUser(fixture({

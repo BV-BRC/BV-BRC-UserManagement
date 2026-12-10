@@ -45,8 +45,9 @@
  * The origin therefore stays reflected, as today, and only CREDENTIALS are
  * gated on the allowlist -- the same split p3_api uses.
  *
- * p3_user has no cookie or session authentication -- middleware/token.js reads
- * the Authorization header and nothing else. So a cross-origin attacker has no
+ * p3_user has no cookie or session authentication -- the bv-brc-auth
+ * middleware wired in auth.js reads the Authorization header and nothing else.
+ * So a cross-origin attacker has no
  * ambient authority to ride even with the origin reflected. The allowlist
  * exists to keep that true as the OAuth2 migration introduces cookie-backed
  * sessions.
@@ -61,8 +62,8 @@
 
 /*
  * The first three are unchanged from the previous configuration; p3_user reads
- * no other request header, since the only one middleware/token.js touches is
- * authorization.
+ * no other request header, since the only one the bv-brc-auth middleware
+ * touches is authorization.
  *
  * x-requested-with is NOT optional, even though no server code reads it.
  * dojo/request/xhr.js:278 sends it by DEFAULT:

@@ -32,8 +32,9 @@ function build (opts) {
    * once per process, so this mutates shared state -- fine because each key
    * is set fresh on every build() and the tests that use it always pass the
    * keys they depend on. Anything reading config at require() time (e.g.
-   * generateToken's signing key) is NOT affected by this and must be set up
-   * before the require instead; see token-realm.test.js.
+   * auth.js, which reads signing_PEM and constructs the token generator and
+   * middleware) is NOT affected by this and must be set up before the require
+   * instead; see auth-wiring.test.js.
    */
   if (opts.config) {
     var config = require('../../config')

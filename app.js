@@ -9,7 +9,7 @@ var app = express()
 var DataModel = require('./dataModel')
 var engine = require('dactic')
 var packageJson = require('./package.json')
-const token = require('./middleware/token')
+const token = require('./auth').tokenMiddleware
 var site = require('./site')
 var authenticate = require('./routes/authenticate')
 var register = require('./routes/register')
@@ -24,21 +24,6 @@ require('dactic/media/')
 
 // Why is this still here?
 //process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0'
-
-if (config.get('signing_PEM')) {
-  var f = config.get('signing_PEM')
-  if (f.charAt(0) !== '/') {
-    f = path.join(__dirname, f)
-  }
-  try {
-    debug('Filename: ', f)
-    var SigningPEM = fs.readFileSync(f)
-    if (SigningPEM) { debug('Found Signing Provate Key File') }
-  } catch (err) {
-    log.log('Could not find Private PEM File: ', f, err)
-    process.exit(1)
-  }
-}
 
 var app = module.exports = express()
 
