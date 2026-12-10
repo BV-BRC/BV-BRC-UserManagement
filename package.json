@@ -13,7 +13,7 @@
   "dependencies": {
     "bcrypt": "^6.0.0",
     "body-parser": "^1.20.9",
-    "bv-brc-auth": "git+https://github.com/BV-BRC/BV-BRC-Auth.git#43e29025d43f23e2137398312525900d66a6db27",
+    "bv-brc-auth": "github:BV-BRC/BV-BRC-Auth#cbcf1c01d2306beff4c7b0f148f9b31928925fab",
     "cors": "^2.5.2",
     "dactic": "0.8.12",
     "dactic-store-mongodb": "1.0.15",
@@ -28,7 +28,7 @@
     "promised-io": "^0.3.4",
     "randomstring": "^1.3.1",
     "sleep-promise": "^9.1.0",
-    "uuid": "^14.0.0"
+    "uuid": "^11.1.1"
   },
   "devDependencies": {
     "eslint": "^8.57.1",
